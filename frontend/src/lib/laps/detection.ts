@@ -195,13 +195,14 @@ export function detectLaps(
     const eIdx = lapIndices[k]
     const lapSlice = rows.slice(sIdx, eIdx)
     const speeds = lapSlice.map((r) => r.speed)
+    // reduce, not Math.max(...speeds): a long lap can exceed the spread limit.
     lapTable.push({
       lap: k,
       start_time: crossingTimes[k - 1],
       end_time: crossingTimes[k],
       duration: crossingTimes[k] - crossingTimes[k - 1],
       avg_speed: speeds.reduce((a, b) => a + b, 0) / (speeds.length || 1),
-      max_speed: speeds.length ? Math.max(...speeds) : NaN,
+      max_speed: speeds.length ? speeds.reduce((a, b) => (b > a ? b : a), -Infinity) : NaN,
     })
   }
 

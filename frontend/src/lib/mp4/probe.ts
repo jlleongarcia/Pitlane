@@ -76,16 +76,3 @@ export async function probeVideoDuration(file: File): Promise<number> {
     )
   }
 }
-
-/** Whether this browser's <video> element can actually play the file, as
- * opposed to merely being able to read its duration. Drives the trimmer's
- * preview: `false` means show the telemetry-only trimmer rather than a
- * permanently-black player (see components/VideoTrimmer.tsx). */
-export async function canPreviewVideo(file: File): Promise<boolean> {
-  try {
-    await durationFromVideoElement(file)
-    return true
-  } catch {
-    return false
-  }
-}

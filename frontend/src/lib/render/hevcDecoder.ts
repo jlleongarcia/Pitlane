@@ -84,6 +84,11 @@ const MATRIX: Record<number, string | undefined> = {
   9: 'bt2020-ncl',
 }
 
+/** Typed arrays use the platform's byte order, which is little-endian on
+ * every platform browsers ship for -- checked anyway, since the fallback is
+ * cheap to keep and a big-endian read would scramble every pixel. */
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
+
 /** Frame timestamps are passed through libde265 as microseconds: it doesn't
  * interpret them at all, it just hands them back on the decoded image, so this
  * only has to be fine enough that no real frame rate rounds onto its neighbour
@@ -429,10 +434,22 @@ export class WasmHevcDecoder extends CustomVideoDecoder {
         // this point, and I420P10 is not a pixel format every browser will
         // build a VideoFrame from.
         const shift = bitsPerSample - 8
-        const view = new DataView(plane.bytes.buffer, plane.bytes.byteOffset, plane.bytes.byteLength)
-        for (let y = 0; y < plane.height; y++) {
-          const rowStart = y * plane.stride
-          for (let x = 0; x < plane.width; x++) data[out++] = view.getUint16(rowStart + x * 2, true) >> shift
+        if (LITTLE_ENDIAN && plane.bytes.byteOffset % 2 === 0 && plane.stride % 2 === 0) {
+          // The hot loop of a software decode -- every sample of every frame.
+          // A Uint16Array reads the little-endian samples directly, without
+          // a DataView call per sample.
+          const samples = new Uint16Array(plane.bytes.buffer, plane.bytes.byteOffset, (plane.stride * plane.height) / 2)
+          const rowStride = plane.stride / 2
+          for (let y = 0; y < plane.height; y++) {
+            const rowStart = y * rowStride
+            for (let x = 0; x < plane.width; x++) data[out++] = samples[rowStart + x] >> shift
+          }
+        } else {
+          const view = new DataView(plane.bytes.buffer, plane.bytes.byteOffset, plane.bytes.byteLength)
+          for (let y = 0; y < plane.height; y++) {
+            const rowStart = y * plane.stride
+            for (let x = 0; x < plane.width; x++) data[out++] = view.getUint16(rowStart + x * 2, true) >> shift
+          }
         }
       } else if (plane.stride === plane.width) {
         // Unpadded, so the whole plane is one contiguous copy.

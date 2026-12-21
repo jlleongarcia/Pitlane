@@ -29,6 +29,10 @@ export type RenderWorkerResponse =
 self.onmessage = async (event: MessageEvent<RenderWorkerRequest>) => {
   const { videoFile, trimStart, trimEnd, config, annotatedRows, fileHandle, outputContainer } = event.data
   let outputStream: FileSystemWritableFileStream | undefined
+  // Conversion reports progress once per frame -- hundreds of times a second
+  // on a hardware path -- and every message is a React re-render on the main
+  // thread. Steps finer than this are invisible on the progress bar anyway.
+  let lastReported = -Infinity
   try {
     outputStream = fileHandle ? await fileHandle.createWritable() : undefined
     const blob = await renderVideo(videoFile, {
@@ -39,6 +43,8 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest>) => {
       outputContainer,
       outputStream,
       onProgress: (progress) => {
+        if (progress < 1 && progress - lastReported < 0.002) return
+        lastReported = progress
         const message: RenderWorkerResponse = { type: 'progress', progress }
         self.postMessage(message)
       },

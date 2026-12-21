@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from 'recharts'
 import { compareLaps } from '../lib/laps/extrema'
 import type { AnnotatedRow } from '../lib/laps/detection'
@@ -14,7 +14,7 @@ function fmt(sec: number): string {
   return `${sec.toFixed(2)}s`
 }
 
-export function LapTable({ telemetry, lapIndices, laps }: LapTableProps) {
+export const LapTable = memo(function LapTable({ telemetry, lapIndices, laps }: LapTableProps) {
   const [lapA, setLapA] = useState<number | null>(laps[0]?.lap ?? null)
   const [lapB, setLapB] = useState<number | null>(laps[1]?.lap ?? null)
   const [comparison, setComparison] = useState<LapComparison | null>(null)
@@ -95,4 +95,4 @@ export function LapTable({ telemetry, lapIndices, laps }: LapTableProps) {
       )}
     </div>
   )
-}
+})

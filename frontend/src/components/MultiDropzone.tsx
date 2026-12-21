@@ -31,6 +31,13 @@ export function MultiDropzone({ label, accept, hint, onFiles }: MultiDropzonePro
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
       onClick={() => inputRef.current?.click()}
+      onKeyDown={(e) => {
+        // role="button" promises Enter/Space activation; divs don't provide it.
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          inputRef.current?.click()
+        }
+      }}
       role="button"
       tabIndex={0}
     >

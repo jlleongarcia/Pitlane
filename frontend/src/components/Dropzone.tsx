@@ -33,6 +33,13 @@ export function Dropzone({ label, accept, file, onFile, hint }: DropzoneProps) {
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
       onClick={() => inputRef.current?.click()}
+      onKeyDown={(e) => {
+        // role="button" promises Enter/Space activation; divs don't provide it.
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          inputRef.current?.click()
+        }
+      }}
       role="button"
       tabIndex={0}
     >
@@ -41,7 +48,13 @@ export function Dropzone({ label, accept, file, onFile, hint }: DropzoneProps) {
         type="file"
         accept={accept}
         hidden
-        onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+        onChange={(e) => {
+          // Some browsers fire change with no files when the dialog is
+          // cancelled; that shouldn't discard the file already chosen.
+          const picked = e.target.files?.[0]
+          if (picked) onFile(picked)
+          e.target.value = ''
+        }}
       />
       {file ? (
         <>

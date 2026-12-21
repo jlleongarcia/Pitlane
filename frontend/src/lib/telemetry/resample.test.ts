@@ -70,3 +70,17 @@ describe('resampleToGrid', () => {
     expect(Number.isNaN(grid[0].v)).toBe(true)
   })
 })
+
+describe('resampleToGrid grid', () => {
+  // Accumulating `t += 1 / fps` drifts, and over a whole-second duration
+  // could land just under the end and add one stray row.
+  it('produces exactly duration * fps rows, at exact multiples of 1/fps', () => {
+    const rows = [
+      { time: 0, v: 0 },
+      { time: 600, v: 600 },
+    ]
+    const out = resampleToGrid(rows, 600, 30, ['v'])
+    expect(out).toHaveLength(18_000)
+    expect(out[17_999].time).toBe(17_999 / 30)
+  })
+})

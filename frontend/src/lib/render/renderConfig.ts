@@ -47,6 +47,19 @@ export interface RenderStyle {
   limit_g: number
 }
 
+/** Bounds for the two numeric style fields -- shared with WidgetPicker's
+ * inputs so what the form allows is exactly what the renderer accepts. */
+export const SPEEDO_MAX_RANGE_KMH = { min: 20, max: 400 } as const
+export const LIMIT_G_RANGE = { min: 0.5, max: 5 } as const
+
+/** A number input mid-edit reads as 0 or NaN (e.g. the field was just
+ * cleared). Either one reaching the renderer divides by zero, so anything
+ * unusable falls back to the default and the rest is clamped into range. */
+function sanitize(value: number, range: { min: number; max: number }, fallback: number): number {
+  if (!Number.isFinite(value) || value <= 0) return fallback
+  return Math.min(range.max, Math.max(range.min, value))
+}
+
 /** Everything renderConfigFor computes except widthPx/heightPx, which the
  * render pipeline only learns once it's opened the actual video track --
  * see pipeline.ts's RenderVideoOptions. */
@@ -56,8 +69,8 @@ export function hudConfigFor(widgets: WidgetSelection, style: RenderStyle): Omit
     enableLapInfo: widgets.lapInfo,
     enableGg: widgets.gg,
     enableMinimap: widgets.minimap,
-    maxExpectedSpeedKmh: style.max_expected_speed_kmh,
-    limitG: style.limit_g,
+    maxExpectedSpeedKmh: sanitize(style.max_expected_speed_kmh, SPEEDO_MAX_RANGE_KMH, DEFAULT_RENDER_CONFIG.maxExpectedSpeedKmh),
+    limitG: sanitize(style.limit_g, LIMIT_G_RANGE, DEFAULT_RENDER_CONFIG.limitG),
     theme: style.theme,
     ggTrailFrames: DEFAULT_RENDER_CONFIG.ggTrailFrames,
     minimapTrailFrames: DEFAULT_RENDER_CONFIG.minimapTrailFrames,

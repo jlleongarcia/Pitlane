@@ -101,7 +101,9 @@ export function resampleToGrid<T extends Record<string, number>>(
   valueCols: (keyof T & string)[],
 ): (Record<string, number> & { time: number })[] {
   const targetTimes: number[] = []
-  for (let t = 0; t < durationSec; t += 1 / targetFps) targetTimes.push(t)
+  // i / fps rather than accumulating `t += 1 / fps`, whose rounding error
+  // grows over a long recording (and can add a stray sample at the end).
+  for (let i = 0; i / targetFps < durationSec; i++) targetTimes.push(i / targetFps)
 
   if (rows.length === 0) {
     return targetTimes.map((time) => {

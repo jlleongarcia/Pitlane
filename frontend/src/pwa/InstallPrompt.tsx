@@ -8,6 +8,24 @@ interface BeforeInstallPromptEvent extends Event {
 
 const DISMISSED_KEY = 'pitlane:install-prompt-dismissed'
 
+// Storage can be unavailable or throw (private browsing, blocked site data);
+// the banner then just isn't remembered as dismissed.
+function readDismissed(): boolean {
+  try {
+    return localStorage.getItem(DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeDismissed(): void {
+  try {
+    localStorage.setItem(DISMISSED_KEY, '1')
+  } catch {
+    // best-effort, see above
+  }
+}
+
 function isStandalone(): boolean {
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
@@ -30,7 +48,7 @@ function isIos(): boolean {
 export function InstallPrompt() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null)
   const [showIosHint, setShowIosHint] = useState(false)
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === '1')
+  const [dismissed, setDismissed] = useState(readDismissed)
 
   useEffect(() => {
     if (isStandalone() || dismissed) return
@@ -56,7 +74,7 @@ export function InstallPrompt() {
   }, [dismissed])
 
   function dismiss() {
-    localStorage.setItem(DISMISSED_KEY, '1')
+    writeDismissed()
     setDismissed(true)
   }
 

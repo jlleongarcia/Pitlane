@@ -121,10 +121,10 @@ export function UploadPage({ onUploaded }: UploadPageProps) {
       </div>
 
       <div className="source-toggle">
-        <button className={sourceType === 'gopro_embedded' ? 'active' : ''} onClick={() => setSourceType('gopro_embedded')}>
+        <button className={sourceType === 'gopro_embedded' ? 'active' : ''} onClick={() => setSourceType('gopro_embedded')} disabled={busy}>
           GoPro embedded GPS
         </button>
-        <button className={sourceType === 'external_gpx' ? 'active' : ''} onClick={() => setSourceType('external_gpx')}>
+        <button className={sourceType === 'external_gpx' ? 'active' : ''} onClick={() => setSourceType('external_gpx')} disabled={busy}>
           Video + separate GPX file
         </button>
       </div>
