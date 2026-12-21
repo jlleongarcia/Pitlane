@@ -8,9 +8,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   ALL_FORMATS, BlobSource, BufferTarget, EncodedAudioPacketSource, EncodedPacket, EncodedPacketSink,
-  EncodedVideoPacketSource, Input, Mp4OutputFormat, Output, type StreamTargetChunk,
+  EncodedVideoPacketSource, Input, Mp4OutputFormat, Output,
 } from 'mediabunny'
-import { IncompatiblePartsError, type JoinVideosOptions, joinVideos } from './join'
+import { IncompatiblePartsError, joinVideos } from './join'
 
 const FRAMES = 120
 const FPS = 30
@@ -28,10 +28,12 @@ interface PartOptions {
   /** Byte written into every packet of this part, so payloads are traceable
    * back to the part they came from. */
   fill?: number
+  /** Audio packets to write, for a part whose sound ends before its picture. */
+  audioFrames?: number
 }
 
 async function buildPart(name: string, options: PartOptions = {}): Promise<File> {
-  const { frames = FRAMES, withAudio = true, width = 1920, fill } = options
+  const { frames = FRAMES, withAudio = true, width = 1920, fill, audioFrames = frames } = options
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target: new BufferTarget() })
   const video = new EncodedVideoPacketSource('avc')
   const audio = new EncodedAudioPacketSource('aac')
@@ -47,7 +49,7 @@ async function buildPart(name: string, options: PartOptions = {}): Promise<File>
         ? { decoderConfig: { codec: 'avc1.42000a', codedWidth: width, codedHeight: 1080, description: AVCC } }
         : undefined,
     )
-    if (withAudio) {
+    if (withAudio && i < audioFrames) {
       await audio.add(
         new EncodedPacket(new Uint8Array(AUDIO_BYTES).fill(byte), 'key', i / FPS, 1 / FPS),
         i === 0
@@ -91,36 +93,41 @@ async function read(blob: Blob): Promise<{ duration: number | null; tracks: Read
   return { duration: await input.getDurationFromMetadata(), tracks }
 }
 
-/** joinVideos on its buffered path, with the now-nullable blob narrowed. */
-async function joinToBlob(parts: File[], options: JoinVideosOptions = {}) {
-  const { blob, partStarts } = await joinVideos(parts, options)
-  if (!blob) throw new Error('expected a buffered join to return a blob')
-  return { blob, partStarts }
+/** Top-level box types of an mp4, in file order. */
+async function topLevelTypes(blob: Blob): Promise<string[]> {
+  const types: string[] = []
+  let pos = 0
+  while (pos + 8 <= blob.size) {
+    const head = new DataView(await blob.slice(pos, pos + 16).arrayBuffer())
+    let size = head.getUint32(0)
+    if (size === 1) size = Number(head.getBigUint64(8))
+    types.push(String.fromCharCode(head.getUint8(4), head.getUint8(5), head.getUint8(6), head.getUint8(7)))
+    pos += size
+  }
+  return types
 }
 
-/** Stands in for a FileSystemWritableFileStream: honours the positioned
- * writes mediabunny's StreamTarget issues and reassembles the file. */
-function collectingStream() {
-  const writes: { data: Uint8Array; position: number }[] = []
-  let size = 0
-  const stream = new WritableStream<StreamTargetChunk>({
-    write(chunk) {
-      writes.push({ data: new Uint8Array(chunk.data), position: chunk.position })
-      size = Math.max(size, chunk.position + chunk.data.byteLength)
-    },
-  })
-  const assembled = () => {
-    const out = new Uint8Array(size)
-    for (const write of writes) out.set(write.data, write.position)
-    return out
+/** A part that tallies every byte actually read out of it, as opposed to
+ * merely sliced -- slicing is how the joined Blob references the media. */
+function countingReads(file: File): { file: File; bytesRead: () => number } {
+  let read = 0
+  const slice = file.slice.bind(file)
+  file.slice = (...args: Parameters<File['slice']>) => {
+    const blob = slice(...args)
+    const arrayBuffer = blob.arrayBuffer.bind(blob)
+    blob.arrayBuffer = async () => {
+      read += blob.size
+      return arrayBuffer()
+    }
+    return blob
   }
-  return { stream, assembled, writeCount: () => writes.length }
+  return { file, bytesRead: () => read }
 }
 
 describe('joinVideos', () => {
   it('passes every packet through byte for byte, in order', async () => {
     const parts = [await buildPart('GH010433.MP4', { fill: 7 }), await buildPart('GH020433.MP4', { fill: 9 })]
-    const { blob } = await joinToBlob(parts)
+    const { blob } = await joinVideos(parts)
     const joined = await read(blob)
 
     expect(joined.tracks.map((t) => `${t.type}/${t.codec}`)).toEqual(['video/avc', 'audio/aac'])
@@ -135,7 +142,7 @@ describe('joinVideos', () => {
 
   it('lays the second part end to end after the first', async () => {
     const parts = [await buildPart('GH010433.MP4'), await buildPart('GH020433.MP4')]
-    const { blob, partStarts } = await joinToBlob(parts)
+    const { blob, partStarts } = await joinVideos(parts)
     const joined = await read(blob)
 
     expect(partStarts).toEqual([0, FRAMES / FPS])
@@ -153,7 +160,7 @@ describe('joinVideos', () => {
       await buildPart('GH020433.MP4', { frames: 40 }),
       await buildPart('GH030433.MP4', { frames: 65 }),
     ]
-    const { blob, partStarts } = await joinToBlob(parts)
+    const { blob, partStarts } = await joinVideos(parts)
     const joined = await read(blob)
 
     expect(partStarts[0]).toBe(0)
@@ -166,7 +173,7 @@ describe('joinVideos', () => {
   }, 30000)
 
   it('preserves track rotation', async () => {
-    const { blob } = await joinToBlob([await buildPart('a.MP4'), await buildPart('b.MP4')])
+    const { blob } = await joinVideos([await buildPart('a.MP4'), await buildPart('b.MP4')])
     expect((await read(blob)).tracks[0].rotation).toBe(180)
   }, 30000)
 
@@ -188,40 +195,43 @@ describe('joinVideos', () => {
     createObjectURL.mockRestore()
   }, 30000)
 
-  it('streams the joined file out rather than buffering it when given an outputStream', async () => {
-    const parts = [await buildPart('GH010433.MP4', { fill: 7 }), await buildPart('GH020433.MP4', { fill: 9 })]
-    const sink = collectingStream()
+  it('writes the index first, with 64-bit chunk offsets', async () => {
+    const { blob } = await joinVideos([await buildPart('a.MP4'), await buildPart('b.MP4')])
 
-    const { blob, partStarts } = await joinVideos(parts, { outputStream: sink.stream })
-
-    // Nothing came back in memory: this is the whole point -- a real joined
-    // recording is bigger than the 4 GiB an ArrayBuffer can hold.
-    expect(blob).toBeNull()
-    expect(partStarts).toEqual([0, FRAMES / FPS])
-
-    // What landed in the stream is a complete, readable mp4 carrying exactly
-    // the payloads the buffered path produces. The destination changed; the
-    // bytes did not.
-    const streamed = await read(new Blob([sink.assembled()], { type: 'video/mp4' }))
-    expect(streamed.duration).toBeCloseTo((FRAMES * 2) / FPS, 3)
-    for (const track of streamed.tracks) {
-      const size = track.type === 'video' ? VIDEO_BYTES : AUDIO_BYTES
-      expect(track.payloads).toEqual([
-        ...Array.from({ length: FRAMES }, (): [number, number] => [size, 7]),
-        ...Array.from({ length: FRAMES }, (): [number, number] => [size, 9]),
-      ])
-    }
+    // moov before mdat is what lets the trim preview start without seeking
+    // to the end; co64 is what keeps offsets past 4 GB representable.
+    expect(await topLevelTypes(blob)).toEqual(['ftyp', 'moov', 'mdat'])
+    const head = new TextDecoder('latin1').decode(new Uint8Array(await blob.slice(0, 4096).arrayBuffer()))
+    expect(head).toContain('co64')
+    expect(head).not.toContain('stco')
   }, 30000)
 
-  it('batches stream writes rather than issuing one per packet', async () => {
-    const parts = [await buildPart('GH010433.MP4'), await buildPart('GH020433.MP4')]
-    const sink = collectingStream()
+  it("references the parts' media rather than reading or copying it", async () => {
+    const a = countingReads(await buildPart('GH010433.MP4'))
+    const b = countingReads(await buildPart('GH020433.MP4'))
+    const total = a.file.size + b.file.size
 
-    await joinVideos(parts, { outputStream: sink.stream })
+    const { blob } = await joinVideos([a.file, b.file])
 
-    // 480 packets go in; chunking means far fewer writes come out, which is
-    // what keeps a join from thrashing the filesystem.
-    expect(sink.writeCount()).toBeLessThan(FRAMES)
+    // Only box headers and the moovs are read. The media -- ~0.5 MB per part
+    // here, gigabytes for real -- is sliced into the result untouched, which
+    // is what frees a join from any memory or storage quota.
+    expect(a.bytesRead() + b.bytesRead()).toBeLessThan(total * 0.05)
+    // The result is the parts' media plus a small new header: no second copy.
+    expect(blob.size).toBeGreaterThan(total * 0.95)
+    expect(blob.size).toBeLessThan(total * 1.05)
+  }, 30000)
+
+  it("keeps sound in step at a seam when a part's audio ends early", async () => {
+    const parts = [await buildPart('GH010433.MP4', { audioFrames: FRAMES - 3 }), await buildPart('GH020433.MP4')]
+    const { blob, partStarts } = await joinVideos(parts)
+    const [video, audio] = (await read(blob)).tracks
+
+    // Part 2 starts at part 1's full length on both tracks: the short audio
+    // track was padded out, rather than pulling part 2's sound in early.
+    expect(partStarts[1]).toBeCloseTo(FRAMES / FPS, 6)
+    expect(video.timestamps[FRAMES]).toBeCloseTo(FRAMES / FPS, 4)
+    expect(audio.timestamps[FRAMES - 3]).toBeCloseTo(FRAMES / FPS, 4)
   }, 30000)
 
   it('rejects parts whose track layouts differ', async () => {

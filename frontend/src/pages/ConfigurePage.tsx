@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { LapTable } from '../components/LapTable'
 import { MapPreview } from '../components/MapPreview'
 import { TelemetryChart } from '../components/TelemetryChart'
@@ -61,9 +61,6 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, onRend
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  const videoUrl = useMemo(() => URL.createObjectURL(videoFile), [videoFile])
-  useEffect(() => () => URL.revokeObjectURL(videoUrl), [videoUrl])
-
   const handlePickStart = (lat: number, lon: number) => {
     setStartMarker({ lat, lon })
     // find the nearest telemetry sample's timestamp to this coordinate
@@ -125,7 +122,7 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, onRend
 
       <section>
         <h2>1. Trim the footage</h2>
-        <VideoTrimmer videoUrl={videoUrl} duration={duration} trimStart={trimStart} trimEnd={trimEnd} onChange={(s, e) => { setTrimStart(s); setTrimEnd(e) }} />
+        <VideoTrimmer videoFile={videoFile} duration={duration} trimStart={trimStart} trimEnd={trimEnd} onChange={(s, e) => { setTrimStart(s); setTrimEnd(e) }} />
         <TelemetryChart points={telemetry} trimStart={trimStart} trimEnd={trimEnd} laps={laps} lapStartTime={lapStartTime} />
       </section>
 
