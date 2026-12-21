@@ -264,79 +264,275 @@ section h2 {
   color: var(--warning);
 }
 
-.video-trimmer__manual {
-  display: flex;
-  gap: 20px;
-  margin-top: 12px;
-  flex-wrap: wrap;
-}
+/* --- trim timeline: the speed plot is the track, handles sit on it --- */
 
-.video-trimmer__manual input {
-  width: 110px;
-}
-
-.video-trimmer__range {
+.timeline {
   position: relative;
-  height: 32px;
-  margin-top: 12px;
+  height: 84px;
+  margin-top: 28px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  touch-action: pan-y;
+  user-select: none;
 }
 
-.video-trimmer__selection {
-  position: absolute;
-  top: 12px;
-  height: 8px;
-  background: var(--accent);
-  border-radius: 4px;
-  opacity: 0.5;
+.timeline--seekable {
+  cursor: pointer;
 }
 
-.video-trimmer__handle {
+.timeline__plot {
   position: absolute;
+  inset: 0;
   width: 100%;
-  top: 0;
-  margin: 0;
-  appearance: none;
-  background: transparent;
+  height: 100%;
+  display: block;
+  border-radius: 8px;
+}
+
+.timeline__plot-area {
+  fill: rgba(0, 255, 159, 0.12);
+}
+
+.timeline__plot-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.timeline__ymax {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  font-size: 10px;
+  color: var(--text-dim);
   pointer-events: none;
 }
 
-.video-trimmer__handle::-webkit-slider-thumb {
-  appearance: none;
-  pointer-events: auto;
-  width: 14px;
-  height: 26px;
+.timeline__shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(10, 10, 18, 0.72);
+  pointer-events: none;
+}
+
+.timeline__selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-top: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.timeline__lap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed rgba(77, 210, 255, 0.65);
+  pointer-events: none;
+}
+
+.timeline__lap span {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 10px;
+  color: #4dd2ff;
+}
+
+.timeline__start-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--warning);
+  pointer-events: none;
+}
+
+.timeline__playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.timeline__hover {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+.timeline__tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 3px 8px;
   border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* A 20px-wide hit area around a 2px line: thin to look at, easy to grab. */
+.timeline__handle {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 20px;
+  margin-left: -10px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.timeline__handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 9px;
+  width: 2px;
   background: var(--accent);
-  cursor: grab;
-  margin-top: 3px;
 }
 
-/* Firefox: without its own thumb rule the input's `pointer-events: none`
-   leaves both handles impossible to grab. */
-.video-trimmer__handle::-moz-range-thumb {
-  pointer-events: auto;
-  width: 14px;
-  height: 26px;
-  border: none;
-  border-radius: 4px;
+.timeline__handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  width: 8px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 3px;
   background: var(--accent);
-  cursor: grab;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
 }
 
-.video-trimmer__handle::-moz-range-track {
-  background: transparent;
+.timeline__handle:focus-visible {
+  outline: none;
 }
 
-.video-trimmer__labels {
+.timeline__handle:focus-visible::after,
+.timeline__handle--dragging::after {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+
+.timeline__ticks {
+  position: relative;
+  height: 16px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline__ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.timeline__ticks span:first-child {
+  transform: none;
+}
+
+.trim-controls {
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
-  color: var(--text-dim);
-  margin-top: 4px;
+  align-items: flex-end;
+  gap: 16px;
+  margin-top: 10px;
+  flex-wrap: wrap;
 }
 
-.video-trimmer__duration {
+.trim-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.trim-field--end {
+  align-items: flex-end;
+}
+
+.trim-field__row {
+  display: flex;
+  gap: 6px;
+}
+
+.trim-field input {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trim-controls__summary {
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.trim-controls__duration {
   color: var(--accent);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.trim-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.trim-actions__label {
+  margin-left: 8px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.trim-actions button,
+.trim-field button,
+.lap-chip {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.trim-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.lap-chip small {
+  margin-left: 6px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Doubled class: has to outrank `.trim-actions button` above. */
+.lap-chip.lap-chip--active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(0, 255, 159, 0.1);
 }
 
 /* --- map preview --- */
@@ -410,6 +606,26 @@ section h2 {
   .configure-page__map-row {
     grid-template-columns: 1fr;
   }
+
+  /* Start and End side by side, the selected length above them. */
+  .trim-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .trim-controls__summary {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+
+  .trim-field__row {
+    flex-direction: column;
+  }
+
+  .trim-field input,
+  .trim-field button {
+    width: 100%;
+  }
 }
 
 /* --- widget picker --- */
@@ -461,6 +677,14 @@ section h2 {
 
 .lap-table__best {
   color: var(--warning);
+}
+
+.lap-table__selected td {
+  background: rgba(0, 255, 159, 0.06);
+}
+
+.lap-table .lap-chip {
+  padding: 3px 10px;
 }
 
 .lap-compare {

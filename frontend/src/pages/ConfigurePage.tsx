@@ -1,10 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { LapTable } from '../components/LapTable'
 import { MapPreview } from '../components/MapPreview'
-import { TelemetryChart } from '../components/TelemetryChart'
 import { VideoTrimmer } from '../components/VideoTrimmer'
 import { WidgetPicker } from '../components/WidgetPicker'
 import { detectLaps, type AnnotatedRow } from '../lib/laps/detection'
+import { lapTrimRange, matchingLap } from '../lib/trim'
 import type { LapRow, RenderStyle, TelemetryPoint, WidgetSelection } from '../types'
 
 export interface StartMarker {
@@ -97,6 +97,26 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, initia
     () => initialSettings?.style ?? { ...DEFAULT_STYLE, max_expected_speed_kmh: computeSpeedoMax(telemetry) },
   )
   const [error, setError] = useState<string | null>(null)
+  const trimSectionRef = useRef<HTMLElement>(null)
+
+  const laps = detection?.laps ?? NO_LAPS
+  const selectedLap = matchingLap(laps, trimStart, trimEnd, duration)
+
+  const handleTrimChange = useCallback((start: number, end: number) => {
+    setTrimStart(start)
+    setTrimEnd(end)
+  }, [])
+
+  // From the lap table, which sits below the trimmer: bring the trimmer into
+  // view so the new selection (and the preview jumping to it) is visible.
+  const handleSelectLap = useCallback(
+    (lap: LapRow) => {
+      const range = lapTrimRange(lap, duration)
+      handleTrimChange(range.start, range.end)
+      trimSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    },
+    [duration, handleTrimChange],
+  )
 
   const handlePickStart = useCallback(
     (lat: number, lon: number) => {
@@ -148,10 +168,18 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, initia
     <div className="page configure-page">
       <h1>{videoFile.name}</h1>
 
-      <section>
+      <section ref={trimSectionRef}>
         <h2>1. Trim the footage</h2>
-        <VideoTrimmer videoFile={videoFile} duration={duration} trimStart={trimStart} trimEnd={trimEnd} onChange={(s, e) => { setTrimStart(s); setTrimEnd(e) }} />
-        <TelemetryChart points={telemetry} trimStart={trimStart} trimEnd={trimEnd} laps={detection?.laps ?? NO_LAPS} lapStartTime={startMarker?.time ?? null} />
+        <VideoTrimmer
+          videoFile={videoFile}
+          duration={duration}
+          points={telemetry}
+          trimStart={trimStart}
+          trimEnd={trimEnd}
+          laps={laps}
+          lapStartTime={startMarker?.time ?? null}
+          onChange={handleTrimChange}
+        />
       </section>
 
       <section>
@@ -175,7 +203,13 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, initia
                 </p>
               )}
               {detection && detection.laps.length > 0 && (
-                <LapTable telemetry={detection.annotatedRows} lapIndices={detection.lapIndices} laps={detection.laps} />
+                <LapTable
+                  telemetry={detection.annotatedRows}
+                  lapIndices={detection.lapIndices}
+                  laps={detection.laps}
+                  selectedLap={selectedLap}
+                  onSelectLap={handleSelectLap}
+                />
               )}
             </div>
           </div>

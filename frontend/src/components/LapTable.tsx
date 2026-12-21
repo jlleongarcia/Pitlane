@@ -8,13 +8,16 @@ interface LapTableProps {
   telemetry: AnnotatedRow[]
   lapIndices: number[]
   laps: LapRow[]
+  /** The lap the trim is currently cropped to, if any. */
+  selectedLap: number | null
+  onSelectLap: (lap: LapRow) => void
 }
 
 function fmt(sec: number): string {
   return `${sec.toFixed(2)}s`
 }
 
-export const LapTable = memo(function LapTable({ telemetry, lapIndices, laps }: LapTableProps) {
+export const LapTable = memo(function LapTable({ telemetry, lapIndices, laps, selectedLap, onSelectLap }: LapTableProps) {
   const [lapA, setLapA] = useState<number | null>(laps[0]?.lap ?? null)
   const [lapB, setLapB] = useState<number | null>(laps[1]?.lap ?? null)
   const [comparison, setComparison] = useState<LapComparison | null>(null)
@@ -41,15 +44,30 @@ export const LapTable = memo(function LapTable({ telemetry, lapIndices, laps }: 
             <th>Duration</th>
             <th>Avg speed</th>
             <th>Max speed</th>
+            <th aria-label="Trim" />
           </tr>
         </thead>
         <tbody>
           {laps.map((lap) => (
-            <tr key={lap.lap} className={bestLap?.lap === lap.lap ? 'lap-table__best' : ''}>
+            <tr
+              key={lap.lap}
+              className={[bestLap?.lap === lap.lap && 'lap-table__best', selectedLap === lap.lap && 'lap-table__selected'].filter(Boolean).join(' ')}
+            >
               <td>{lap.lap} {bestLap?.lap === lap.lap && '🔥'}</td>
               <td>{fmt(lap.duration)}</td>
               <td>{lap.avg_speed.toFixed(1)} km/h</td>
               <td>{lap.max_speed.toFixed(1)} km/h</td>
+              <td>
+                <button
+                  type="button"
+                  className={`lap-chip ${selectedLap === lap.lap ? 'lap-chip--active' : ''}`}
+                  aria-pressed={selectedLap === lap.lap}
+                  title="Trim the video to this lap, with 3 s either side"
+                  onClick={() => onSelectLap(lap)}
+                >
+                  {selectedLap === lap.lap ? '✓ Trimmed' : 'Trim'}
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>
