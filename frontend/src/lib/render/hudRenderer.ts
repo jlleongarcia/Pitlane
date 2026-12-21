@@ -1,12 +1,13 @@
 /**
  * Canvas2D port of backend/app/render/hud_layers.py's HudRenderer.
  *
- * matplotlib's blitting optimization (cache the static background, redraw
- * only the handful of artists that move each frame) existed purely to make
- * a 14+ minute render usable -- see that file's module docstring. Canvas2D
- * redrawing everything from scratch every frame is already fast enough
- * that none of that machinery is needed here; `drawFrame` just draws the
- * whole frame each time.
+ * Like matplotlib's blitting optimization in the original, the parts of
+ * the HUD that never change (panels, the gauge's zone track and ticks, the
+ * G-G rings, the minimap's full track) are drawn once into an offscreen
+ * layer and copied in each frame; only the moving artists are redrawn. The
+ * full minimap path alone is one segment per telemetry row in the trim
+ * window -- tens of thousands for a long clip -- so re-stroking it every
+ * frame was the single most expensive thing the HUD did.
  *
  * matplotlib's data-space math (angles, arc points, the 0..1 gauge-space
  * coordinates) is kept as-is and only converted to canvas pixels at the
@@ -72,6 +73,19 @@ interface Transform {
 function figRectToPixelBox(rect: readonly [number, number, number, number], widthPx: number, heightPx: number) {
   const [left, bottom, width, height] = rect
   return { x: left * widthPx, y: (1 - bottom - height) * heightPx, w: width * widthPx, h: height * heightPx }
+}
+
+/** A panel's pixel box grown by a few pixels (its border stroke straddles
+ * the edge) and clipped to the canvas -- the region copied from the static
+ * layer each frame. Whole pixels, so the copy stays a plain blit. */
+function paddedPixelBox(rect: readonly [number, number, number, number], widthPx: number, heightPx: number) {
+  const box = figRectToPixelBox(rect, widthPx, heightPx)
+  const pad = 4
+  const x = Math.max(0, Math.floor(box.x - pad))
+  const y = Math.max(0, Math.floor(box.y - pad))
+  const right = Math.min(widthPx, Math.ceil(box.x + box.w + pad))
+  const bottom = Math.min(heightPx, Math.ceil(box.y + box.h + pad))
+  return { x, y, w: right - x, h: bottom - y }
 }
 
 /** matplotlib's `set_aspect("equal")` within a (possibly non-square) axes
@@ -162,6 +176,9 @@ export class HudRenderer {
   private ggT!: Transform
   private minimapT!: Transform
   private minimapPath: [number, number][] = []
+  /** Built lazily on first draw; null when OffscreenCanvas is unavailable,
+   * in which case the static artists are drawn directly every frame. */
+  private staticLayer: OffscreenCanvas | null | undefined
 
   constructor(rows: AnnotatedRow[], config: RenderConfig) {
     this.rows = rows
@@ -180,12 +197,19 @@ export class HudRenderer {
     this.ggT = equalAspectTransform(ggBox, -limitG, limitG, -limitG, limitG)
 
     const minimapBox = figRectToPixelBox(MINIMAP_RECT, widthPx, heightPx)
-    const lons = this.rows.map((r) => r.lon)
-    const lats = this.rows.map((r) => r.lat)
-    const minLon = lons.length ? Math.min(...lons) : -1
-    const maxLon = lons.length ? Math.max(...lons) : 1
-    const minLat = lats.length ? Math.min(...lats) : -1
-    const maxLat = lats.length ? Math.max(...lats) : 1
+    // A loop, not Math.min(...spread): an hour of 30 fps telemetry is
+    // ~108k rows, past what a spread call can pass without a RangeError.
+    let minLon = Infinity
+    let maxLon = -Infinity
+    let minLat = Infinity
+    let maxLat = -Infinity
+    for (const r of this.rows) {
+      if (r.lon < minLon) minLon = r.lon
+      if (r.lon > maxLon) maxLon = r.lon
+      if (r.lat < minLat) minLat = r.lat
+      if (r.lat > maxLat) maxLat = r.lat
+    }
+    if (this.rows.length === 0) [minLon, maxLon, minLat, maxLat] = [-1, 1, -1, 1]
     this.minimapT = equalAspectTransform(minimapBox, minLon, maxLon, minLat, maxLat)
     this.minimapPath = this.rows.map((r) => this.minimapT.toPx(r.lon, r.lat))
   }
@@ -202,14 +226,14 @@ export class HudRenderer {
     ctx.stroke()
   }
 
-  private drawSpeedo(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, row: AnnotatedRow) {
+  private drawSpeedoStatic(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
     const { widthPx } = this.config
     const t = this.speedoT
     const cx = 0.5
     const cy = 0.38
     const rad = 0.3
 
-    // Static redline-zone track.
+    // Redline-zone track.
     for (const [lo, hi, color] of [
       [0.0, 0.6, GREEN],
       [0.6, 0.85, YELLOW],
@@ -232,7 +256,7 @@ export class HudRenderer {
       ctx.globalAlpha = 1
     }
 
-    // Static tick marks, numeric label on every major tick.
+    // Tick marks, numeric label on every major tick.
     for (let i = 0; i <= 10; i++) {
       const frac = i / 10
       const ang = angleForFrac(frac)
@@ -261,8 +285,16 @@ export class HudRenderer {
         ctx.globalAlpha = 1
       }
     }
+  }
 
-    // Dynamic accent arc + needle, colour-matched to the current zone.
+  private drawSpeedo(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, row: AnnotatedRow) {
+    const { widthPx } = this.config
+    const t = this.speedoT
+    const cx = 0.5
+    const cy = 0.38
+    const rad = 0.3
+
+    // Accent arc + needle, colour-matched to the current zone.
     const v = row.speed
     const r = Math.min(v / this.config.maxExpectedSpeedKmh, 1.0)
     const color = r < 0.6 ? GREEN : r < 0.85 ? YELLOW : RED
@@ -347,10 +379,9 @@ export class HudRenderer {
     }
   }
 
-  private drawGg(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, rowIndex: number) {
-    const { widthPx, ggTrailFrames } = this.config
+  private drawGgStatic(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
+    const { widthPx } = this.config
     const t = this.ggT
-    const row = this.rows[rowIndex]
 
     const circle = (r: number, alpha: number, dashed: boolean) => {
       const [cx, cy] = t.toPx(0, 0)
@@ -383,6 +414,12 @@ export class HudRenderer {
     ctx.lineTo(bx1, by1)
     ctx.stroke()
     ctx.globalAlpha = 1
+  }
+
+  private drawGg(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, rowIndex: number) {
+    const { widthPx, ggTrailFrames } = this.config
+    const t = this.ggT
+    const row = this.rows[rowIndex]
 
     const start = Math.max(0, rowIndex - ggTrailFrames)
     ctx.beginPath()
@@ -414,10 +451,8 @@ export class HudRenderer {
     })
   }
 
-  private drawMinimap(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, rowIndex: number) {
-    const { widthPx, minimapTrailFrames } = this.config
-    const t = this.minimapT
-
+  private drawMinimapStatic(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
+    const { widthPx } = this.config
     ctx.beginPath()
     this.minimapPath.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)))
     ctx.globalAlpha = 0.35
@@ -425,6 +460,11 @@ export class HudRenderer {
     ctx.lineWidth = linePx(2, widthPx)
     ctx.stroke()
     ctx.globalAlpha = 1
+  }
+
+  private drawMinimap(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, rowIndex: number) {
+    const { widthPx, minimapTrailFrames } = this.config
+    const t = this.minimapT
 
     const start = Math.max(0, rowIndex - minimapTrailFrames)
     ctx.beginPath()
@@ -477,18 +517,60 @@ export class HudRenderer {
     if (frameIndex >= this.rows.length) return
     const row = this.rows[frameIndex]
 
+    // Every static artist sits beneath every dynamic one, and the widgets'
+    // panels don't overlap, so compositing all of the static layer first is
+    // the same picture as interleaving them widget by widget.
+    const layer = this.getStaticLayer()
+    if (layer) {
+      for (const rect of this.enabledPanelRects()) {
+        const box = paddedPixelBox(rect, widthPx, heightPx)
+        ctx.drawImage(layer, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h)
+      }
+    } else {
+      this.drawStatic(ctx)
+    }
+
+    if (this.config.enableSpeedo) this.drawSpeedo(ctx, row)
+    if (this.config.enableGg) this.drawGg(ctx, frameIndex)
+    if (this.config.enableMinimap) this.drawMinimap(ctx, frameIndex)
+  }
+
+  private enabledPanelRects(): (readonly [number, number, number, number])[] {
+    const rects: (readonly [number, number, number, number])[] = []
+    if (this.config.enableSpeedo) rects.push(SPEEDO_PANEL_RECT)
+    if (this.config.enableGg) rects.push(GG_PANEL_RECT)
+    if (this.config.enableMinimap) rects.push(MINIMAP_PANEL_RECT)
+    return rects
+  }
+
+  private drawStatic(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): void {
     if (this.config.enableSpeedo) {
       this.drawPanel(ctx, SPEEDO_PANEL_RECT)
-      this.drawSpeedo(ctx, row)
+      this.drawSpeedoStatic(ctx)
     }
     if (this.config.enableGg) {
       this.drawPanel(ctx, GG_PANEL_RECT)
-      this.drawGg(ctx, frameIndex)
+      this.drawGgStatic(ctx)
     }
     if (this.config.enableMinimap) {
       this.drawPanel(ctx, MINIMAP_PANEL_RECT)
-      this.drawMinimap(ctx, frameIndex)
+      this.drawMinimapStatic(ctx)
     }
+  }
+
+  private getStaticLayer(): OffscreenCanvas | null {
+    if (this.staticLayer === undefined) {
+      this.staticLayer = null
+      if (typeof OffscreenCanvas !== 'undefined') {
+        const layer = new OffscreenCanvas(this.config.widthPx, this.config.heightPx)
+        const layerCtx = layer.getContext('2d')
+        if (layerCtx) {
+          this.drawStatic(layerCtx)
+          this.staticLayer = layer
+        }
+      }
+    }
+    return this.staticLayer
   }
 }
 

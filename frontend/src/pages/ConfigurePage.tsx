@@ -1,29 +1,48 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { LapTable } from '../components/LapTable'
 import { MapPreview } from '../components/MapPreview'
-import { TelemetryChart } from '../components/TelemetryChart'
 import { VideoTrimmer } from '../components/VideoTrimmer'
 import { WidgetPicker } from '../components/WidgetPicker'
 import { detectLaps, type AnnotatedRow } from '../lib/laps/detection'
+import { lapTrimRange, matchingLap } from '../lib/trim'
 import type { LapRow, RenderStyle, TelemetryPoint, WidgetSelection } from '../types'
+
+export interface StartMarker {
+  lat: number
+  lon: number
+  /** Timestamp of the telemetry sample the marker was snapped to. */
+  time: number
+}
+
+export interface LapDetection {
+  laps: LapRow[]
+  lapIndices: number[]
+  annotatedRows: AnnotatedRow[]
+}
+
+/** Everything the user chose on this page -- handed back in when they return
+ * from the render page, so tweaking one setting doesn't mean redoing them all. */
+export interface ConfigureSettings {
+  trimStart: number
+  trimEnd: number
+  widgets: WidgetSelection
+  style: RenderStyle
+  startMarker: StartMarker | null
+  detection: LapDetection | null
+}
 
 interface ConfigurePageProps {
   videoFile: File
   duration: number
   telemetry: TelemetryPoint[]
   hasAccel: boolean
-  onRenderStarted: (payload: {
-    videoFile: File
-    trimStart: number
-    trimEnd: number
-    widgets: WidgetSelection
-    style: RenderStyle
-    annotatedRows: AnnotatedRow[]
-  }) => void
+  initialSettings?: ConfigureSettings
+  onRender: (settings: ConfigureSettings, annotatedRows: AnnotatedRow[]) => void
 }
 
 const DEFAULT_WIDGETS: WidgetSelection = { speedo: true, lapInfo: true, gg: true, minimap: true }
 const DEFAULT_STYLE: RenderStyle = { theme: 'cyberpunk', max_expected_speed_kmh: 85, limit_g: 1.5 }
+const NO_LAPS: LapRow[] = []
 
 // Speedo max defaults to the video's own recorded top speed rather than a
 // fixed value -- a fixed 85 km/h gauge either clips a faster car's needle
@@ -47,34 +66,69 @@ function withoutLapAnnotation(points: TelemetryPoint[]): AnnotatedRow[] {
   return points.map((p) => ({ ...p, lap: 0, last_lap_s: 0, lap_elapsed_s: 0 }))
 }
 
-export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, onRenderStarted }: ConfigurePageProps) {
-  const [trimStart, setTrimStart] = useState(0)
-  const [trimEnd, setTrimEnd] = useState(duration)
-  const [startMarker, setStartMarker] = useState<{ lat: number; lon: number } | null>(null)
-  const [lapStartTime, setLapStartTime] = useState<number | null>(null)
-  const [laps, setLaps] = useState<LapRow[]>([])
-  const [lapIndices, setLapIndices] = useState<number[]>([])
-  const [annotatedRows, setAnnotatedRows] = useState<AnnotatedRow[]>(() => withoutLapAnnotation(telemetry))
-  const [detectingLaps, setDetectingLaps] = useState(false)
-  const [widgets, setWidgets] = useState<WidgetSelection>(DEFAULT_WIDGETS)
-  const [style, setStyle] = useState<RenderStyle>({ ...DEFAULT_STYLE, max_expected_speed_kmh: computeSpeedoMax(telemetry) })
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-
-  const handlePickStart = (lat: number, lon: number) => {
-    setStartMarker({ lat, lon })
-    // find the nearest telemetry sample's timestamp to this coordinate
-    let best = telemetry[0]
-    let bestDist = Infinity
-    for (const p of telemetry) {
-      const d = (p.lat - lat) ** 2 + (p.lon - lon) ** 2
-      if (d < bestDist) {
-        bestDist = d
-        best = p
-      }
+/** The telemetry sample nearest a clicked map point. The marker snaps to it
+ * so lap detection's 15 m start/finish zone is centred on the actual driven
+ * line -- a click a few metres off the track would otherwise find no laps.
+ * Longitude is scaled by cos(latitude) so "nearest" holds away from the
+ * equator too. */
+function nearestSample(points: TelemetryPoint[], lat: number, lon: number): TelemetryPoint | null {
+  const lonScale = Math.cos((lat * Math.PI) / 180)
+  let best: TelemetryPoint | null = null
+  let bestDist = Infinity
+  for (const p of points) {
+    const d = (p.lat - lat) ** 2 + ((p.lon - lon) * lonScale) ** 2
+    if (d < bestDist) {
+      bestDist = d
+      best = p
     }
-    if (best) setLapStartTime(best.time)
   }
+  return best
+}
+
+export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, initialSettings, onRender }: ConfigurePageProps) {
+  const [trimStart, setTrimStart] = useState(initialSettings?.trimStart ?? 0)
+  const [trimEnd, setTrimEnd] = useState(initialSettings?.trimEnd ?? duration)
+  const [startMarker, setStartMarker] = useState<StartMarker | null>(initialSettings?.startMarker ?? null)
+  const [detection, setDetection] = useState<LapDetection | null>(initialSettings?.detection ?? null)
+  // G-G starts off without accelerometer data: the checkbox can't be ticked
+  // then, and a hidden `true` here used to render a G-G dial stuck at zero.
+  const [widgets, setWidgets] = useState<WidgetSelection>(initialSettings?.widgets ?? { ...DEFAULT_WIDGETS, gg: hasAccel })
+  const [style, setStyle] = useState<RenderStyle>(
+    () => initialSettings?.style ?? { ...DEFAULT_STYLE, max_expected_speed_kmh: computeSpeedoMax(telemetry) },
+  )
+  const [error, setError] = useState<string | null>(null)
+  const trimSectionRef = useRef<HTMLElement>(null)
+
+  const laps = detection?.laps ?? NO_LAPS
+  const selectedLap = matchingLap(laps, trimStart, trimEnd, duration)
+
+  const handleTrimChange = useCallback((start: number, end: number) => {
+    setTrimStart(start)
+    setTrimEnd(end)
+  }, [])
+
+  // From the lap table, which sits below the trimmer: bring the trimmer into
+  // view so the new selection (and the preview jumping to it) is visible.
+  const handleSelectLap = useCallback(
+    (lap: LapRow) => {
+      const range = lapTrimRange(lap, duration)
+      handleTrimChange(range.start, range.end)
+      trimSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    },
+    [duration, handleTrimChange],
+  )
+
+  const handlePickStart = useCallback(
+    (lat: number, lon: number) => {
+      const nearest = nearestSample(telemetry, lat, lon)
+      if (!nearest) return
+      setStartMarker({ lat: nearest.lat, lon: nearest.lon, time: nearest.time })
+      // Laps found from the previous marker no longer describe this one.
+      setDetection(null)
+      setError(null)
+    },
+    [telemetry],
+  )
 
   const handleToggleLapInfo = (checked: boolean) => {
     setWidgets((w) => ({ ...w, lapInfo: checked }))
@@ -82,48 +136,50 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, onRend
       // Riding somewhere that isn't a track/circuit -- drop any start/finish
       // line and lap results so the render falls back to unannotated rows.
       setStartMarker(null)
-      setLapStartTime(null)
-      setLaps([])
-      setLapIndices([])
-      setAnnotatedRows(withoutLapAnnotation(telemetry))
+      setDetection(null)
     }
   }
 
   const handleDetectLaps = () => {
-    if (lapStartTime == null) return
-    setDetectingLaps(true)
+    if (!startMarker) return
     setError(null)
     try {
-      const result = detectLaps(telemetry, startMarker!.lat, startMarker!.lon)
-      setLaps(result.lapTable)
-      setLapIndices(result.lapIndices)
-      setAnnotatedRows(result.annotatedDf)
+      const result = detectLaps(telemetry, startMarker.lat, startMarker.lon)
+      setDetection({ laps: result.lapTable, lapIndices: result.lapIndices, annotatedRows: result.annotatedDf })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setDetectingLaps(false)
     }
   }
 
   const handleRender = () => {
-    setSubmitting(true)
-    setError(null)
-    try {
-      onRenderStarted({ videoFile, trimStart, trimEnd, widgets, style, annotatedRows })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setSubmitting(false)
+    const settings: ConfigureSettings = {
+      trimStart,
+      trimEnd,
+      widgets: { ...widgets, gg: widgets.gg && hasAccel },
+      style,
+      startMarker,
+      detection,
     }
+    const annotatedRows = widgets.lapInfo && detection ? detection.annotatedRows : withoutLapAnnotation(telemetry)
+    onRender(settings, annotatedRows)
   }
 
   return (
     <div className="page configure-page">
       <h1>{videoFile.name}</h1>
 
-      <section>
+      <section ref={trimSectionRef}>
         <h2>1. Trim the footage</h2>
-        <VideoTrimmer videoFile={videoFile} duration={duration} trimStart={trimStart} trimEnd={trimEnd} onChange={(s, e) => { setTrimStart(s); setTrimEnd(e) }} />
-        <TelemetryChart points={telemetry} trimStart={trimStart} trimEnd={trimEnd} laps={laps} lapStartTime={lapStartTime} />
+        <VideoTrimmer
+          videoFile={videoFile}
+          duration={duration}
+          points={telemetry}
+          trimStart={trimStart}
+          trimEnd={trimEnd}
+          laps={laps}
+          lapStartTime={startMarker?.time ?? null}
+          onChange={handleTrimChange}
+        />
       </section>
 
       <section>
@@ -136,11 +192,25 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, onRend
           <div className="configure-page__map-row">
             <MapPreview points={telemetry} startMarker={startMarker} onPickStart={handlePickStart} />
             <div className="lap-detect">
-              <p>{lapStartTime != null ? `Start/finish line: t=${lapStartTime.toFixed(1)}s` : 'Click a point on the map to mark the start/finish line.'}</p>
-              <button disabled={lapStartTime == null || detectingLaps} onClick={handleDetectLaps}>
-                {detectingLaps ? 'Detecting…' : 'Detect laps'}
+              <p>{startMarker ? `Start/finish line: t=${startMarker.time.toFixed(1)}s` : 'Click a point on the map to mark the start/finish line.'}</p>
+              <button disabled={!startMarker} onClick={handleDetectLaps}>
+                Detect laps
               </button>
-              {laps.length > 0 && <LapTable telemetry={annotatedRows} lapIndices={lapIndices} laps={laps} />}
+              {detection && detection.laps.length === 0 && (
+                <p className="lap-detect__empty">
+                  No complete laps found. The track has to pass within 15 m of the start/finish point at least twice, at
+                  least 30 s apart -- try a point on a section you drove every lap.
+                </p>
+              )}
+              {detection && detection.laps.length > 0 && (
+                <LapTable
+                  telemetry={detection.annotatedRows}
+                  lapIndices={detection.lapIndices}
+                  laps={detection.laps}
+                  selectedLap={selectedLap}
+                  onSelectLap={handleSelectLap}
+                />
+              )}
             </div>
           </div>
         )}
@@ -153,8 +223,8 @@ export function ConfigurePage({ videoFile, duration, telemetry, hasAccel, onRend
 
       {error && <p className="error-text">{error}</p>}
 
-      <button className="primary-button" disabled={submitting} onClick={handleRender}>
-        {submitting ? 'Starting render…' : 'Render video'}
+      <button className="primary-button" onClick={handleRender}>
+        Render video
       </button>
     </div>
   )

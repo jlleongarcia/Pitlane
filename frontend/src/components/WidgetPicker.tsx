@@ -1,3 +1,4 @@
+import { LIMIT_G_RANGE, SPEEDO_MAX_RANGE_KMH } from '../lib/render/renderConfig'
 import type { RenderStyle, WidgetSelection } from '../types'
 
 interface WidgetPickerProps {
@@ -47,8 +48,8 @@ export function WidgetPicker({ widgets, onWidgetsChange, style, onStyleChange, h
           <span>Speedo max (km/h)</span>
           <input
             type="number"
-            min={20}
-            max={400}
+            min={SPEEDO_MAX_RANGE_KMH.min}
+            max={SPEEDO_MAX_RANGE_KMH.max}
             value={style.max_expected_speed_kmh}
             onChange={(e) => onStyleChange({ ...style, max_expected_speed_kmh: Number(e.target.value) })}
           />
@@ -57,8 +58,8 @@ export function WidgetPicker({ widgets, onWidgetsChange, style, onStyleChange, h
           <span>G-G scale limit</span>
           <input
             type="number"
-            min={0.5}
-            max={5}
+            min={LIMIT_G_RANGE.min}
+            max={LIMIT_G_RANGE.max}
             step={0.1}
             value={style.limit_g}
             onChange={(e) => onStyleChange({ ...style, limit_g: Number(e.target.value) })}

@@ -21,7 +21,7 @@ export function runJoin(parts: File[], onProgress?: (fraction: number) => void):
     }
     worker.onerror = (event) => {
       worker.terminate()
-      reject(new Error(event.message))
+      reject(new Error(event.message || 'The join worker failed to start -- try reloading the page.'))
     }
     worker.postMessage({ parts } satisfies JoinWorkerRequest)
   })
