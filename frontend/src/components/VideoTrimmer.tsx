@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 interface VideoTrimmerProps {
-  videoUrl: string
+  videoFile: File
   duration: number
   trimStart: number
   trimEnd: number
@@ -33,14 +33,27 @@ function parseTime(value: string): number | null {
   return parts.length === 2 ? nums[0] * 60 + nums[1] : nums[0]
 }
 
-export function VideoTrimmer({ videoUrl, duration, trimStart, trimEnd, onChange }: VideoTrimmerProps) {
+export function VideoTrimmer({ videoFile, duration, trimStart, trimEnd, onChange }: VideoTrimmerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   // The preview is judged by what the <video> element actually does, not by
   // probing WebCodecs -- the two don't always agree on codec support, and
   // gating on the wrong one would hide a preview that works fine.
   const [previewBroken, setPreviewBroken] = useState(false)
 
+  // Created and revoked by the same effect, so every mount gets its own URL.
+  // The previous useMemo + revoke-on-cleanup pair broke under StrictMode:
+  // its simulated unmount revoked the memoised URL, the remount reused it,
+  // and the <video> was left loading a dead blob: URL -- which surfaced as
+  // "Preview unavailable" for files that play perfectly well.
+  const [videoUrl, setVideoUrl] = useState<string | null>(null)
   useEffect(() => {
+    const url = URL.createObjectURL(videoFile)
+    setVideoUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [videoFile])
+
+  useEffect(() => {
+    if (!videoUrl) return
     setPreviewBroken(false)
     const timer = setTimeout(() => {
       if (videoRef.current?.readyState === 0) setPreviewBroken(true)
@@ -82,7 +95,7 @@ export function VideoTrimmer({ videoUrl, duration, trimStart, trimEnd, onChange 
           </span>
         </div>
       ) : (
-        <video
+        videoUrl && <video
           ref={videoRef}
           src={videoUrl}
           controls

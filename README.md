@@ -171,15 +171,18 @@ you're talking to only ever serves the app's own JS/CSS/HTML.
 Some action cams split one continuous recording into multiple files once it crosses a size
 threshold (e.g. a chaptered GoPro clip: `GH010437.MP4`, `GH020437.MP4`, ...). Pick **"Join
 split recording"** on the upload page, drop in all the parts, and they're combined into one
-file — in the browser, via `mp4box.js` — before extraction runs. GoPro-numbered parts
+file in the browser before extraction runs. GoPro-numbered parts
 (`GHccNNNN`/`GXccNNNN`) are auto-ordered by chapter, otherwise arrange them manually with the
 up/down controls.
 
-The join itself is a lossless, container-level concatenation: every track carries over
-verbatim at its original sample description, including a GoPro's embedded GPMF telemetry
-track that a naive re-encode join (or most video editors) would otherwise drop. Parts must
-share the same tracks/codecs/resolution/frame rate (true for chapters of one recording);
-mismatched files are rejected with a clear error before anything is joined.
+The join is lossless and zero-copy: only each part's index (`moov`) is read and merged, and
+the joined file is a `Blob` that references the parts' own video/audio bytes rather than
+copying them. So it takes a moment regardless of size and needs no memory or browser storage
+— an 11 GB recording joins as easily as a 1 GB one. The video and audio tracks carry over
+verbatim; GoPro telemetry is read straight from the original parts. Parts must share the
+same tracks/codecs/resolution (true for chapters of one recording); anything else is rejected
+with a clear error before anything is joined — see
+[docs/future-features.md](docs/future-features.md) for what that rules out.
 
 ## Repo map
 
