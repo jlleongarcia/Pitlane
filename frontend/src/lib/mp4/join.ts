@@ -525,6 +525,14 @@ export async function joinVideos(parts: File[], options: JoinVideosOptions = {})
       'moov',
       ...childrenOf(firstMoov).flatMap((c) => {
         if (c.type === 'mvhd') return [withDuration(c, 4, movieDuration)]
+        // The camera's own metadata (a GoPro's FIRM, LENS, HMMT, GPMF, ...).
+        // It describes the first part only -- its HiLights, its telemetry --
+        // so it's wrong for the joined recording. Worse, mediabunny's
+        // Conversion copies it into the rendered output as iTunes-style
+        // `ilst` items, and ffmpeg (so YouTube, OpenShot, ...) refuses to
+        // open a file whose `ilst` holds GoPro's HMMT. ffmpeg's concat join,
+        // which this replaced, never carried it over either.
+        if (c.type === 'udta') return []
         if (c.type === 'trak') {
           // Tracks come out in the order they were read, which is the
           // order they appear in the moov; dropped ones are skipped.

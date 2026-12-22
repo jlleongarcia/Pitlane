@@ -10,6 +10,7 @@ import {
   ALL_FORMATS, BlobSource, BufferTarget, EncodedAudioPacketSource, EncodedPacket, EncodedPacketSink,
   EncodedVideoPacketSource, Input, Mp4OutputFormat, Output,
 } from 'mediabunny'
+import type { MetadataTags } from 'mediabunny'
 import { IncompatiblePartsError, joinVideos } from './join'
 
 const FRAMES = 120
@@ -30,15 +31,18 @@ interface PartOptions {
   fill?: number
   /** Audio packets to write, for a part whose sound ends before its picture. */
   audioFrames?: number
+  /** Movie-level metadata, as a camera writes into the moov's udta. */
+  tags?: MetadataTags
 }
 
 async function buildPart(name: string, options: PartOptions = {}): Promise<File> {
-  const { frames = FRAMES, withAudio = true, width = 1920, fill, audioFrames = frames } = options
+  const { frames = FRAMES, withAudio = true, width = 1920, fill, audioFrames = frames, tags } = options
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target: new BufferTarget() })
   const video = new EncodedVideoPacketSource('avc')
   const audio = new EncodedAudioPacketSource('aac')
   output.addVideoTrack(video, { rotation: 180 })
   if (withAudio) output.addAudioTrack(audio)
+  if (tags) output.setMetadataTags(tags)
   await output.start()
 
   for (let i = 0; i < frames; i++) {
@@ -220,6 +224,22 @@ describe('joinVideos', () => {
     // The result is the parts' media plus a small new header: no second copy.
     expect(blob.size).toBeGreaterThan(total * 0.95)
     expect(blob.size).toBeLessThan(total * 1.05)
+  }, 30000)
+
+  it("drops the camera's metadata rather than copying the first part's", async () => {
+    // Stand-ins for a GoPro's udta: vendor boxes like these, copied into a
+    // render by mediabunny's Conversion, are what made ffmpeg -- and so
+    // YouTube -- reject the output.
+    const tags: MetadataTags = { title: 'GoPro', raw: { FIRM: 'HD9.01.01.72.00', HMMT: new Uint8Array([0, 0, 0, 1]) } }
+    const part = await buildPart('GH010433.MP4', { tags })
+    expect((await new Input({ source: new BlobSource(part), formats: ALL_FORMATS }).getMetadataTags()).raw).toBeDefined()
+
+    const { blob } = await joinVideos([part, await buildPart('GH020433.MP4', { tags })])
+
+    const joinedTags = await new Input({ source: new BlobSource(blob), formats: ALL_FORMATS }).getMetadataTags()
+    expect(joinedTags).toEqual({})
+    const head = new TextDecoder('latin1').decode(new Uint8Array(await blob.slice(0, 4096).arrayBuffer()))
+    expect(head).not.toContain('udta')
   }, 30000)
 
   it("keeps sound in step at a seam when a part's audio ends early", async () => {

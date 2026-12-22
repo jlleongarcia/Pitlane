@@ -143,6 +143,16 @@ export async function renderVideo(videoFile: File, options: RenderVideoOptions):
     // `discardedTracks` and the resulting error. Source footage only ever
     // has one video + optionally one audio track worth keeping anyway.
     tracks: 'primary',
+    // Conversion copies the input's metadata into the output by default,
+    // and between two MP4s that includes the *raw* tags: for camera
+    // footage, vendor boxes such as a GoPro's FIRM, LENS, HMMT and a 25 KB
+    // GPMF blob. The muxer rewrites them as iTunes `ilst` items, and ffmpeg
+    // -- and so YouTube's processing, OpenShot, and anything else built on
+    // it -- fails to open a file with GoPro's HMMT in there ("Invalid data
+    // found when processing input"). The output is a new, re-encoded video,
+    // so the camera's private metadata doesn't describe it anyway; only the
+    // standard tags (title, date, ...) are worth carrying over.
+    tags: (tags) => ({ ...tags, raw: undefined }),
     trim: { start: trimStart, end: trimEnd },
     video: {
       process: (sample) => {
